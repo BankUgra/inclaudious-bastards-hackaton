@@ -4,6 +4,8 @@ NOT TESTED (no network when the repo was built). Run it yourself, then check eve
 point by eye: some addresses may be outdated. Rows outside the Chisinau bounding box
 are left empty.
 """
+import re
+
 import osmnx as ox
 import pandas as pd
 
@@ -15,7 +17,8 @@ BBOX = (46.90, 47.12, 28.70, 29.00)   # lat_min, lat_max, lon_min, lon_max
 def main():
     df = pd.read_csv(CSV)
     for i, row in df.iterrows():
-        query = f"{row['address']}, Chisinau, Moldova"
+        addr = re.sub(r"\s*\(.*?\)", "", str(row["address"]))   # drop notes like "(probable; verify)"
+        query = f"{addr}, Chisinau, Moldova"
         try:
             lat, lon = ox.geocode(query)
         except Exception as e:
