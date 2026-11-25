@@ -6,3 +6,5 @@ __pycache__/
 .venv/
 *.graphml
 .pytest_cache/
+.idea/
+.idea
