@@ -18,6 +18,7 @@ from pathlib import Path
 import folium
 import pandas as pd
 
+from src.live_calls import build_live_snippets, calls_to_payload, find_map_name, inject_into_html
 from src.map_viz import build_ed_map
 
 TRIAGE_COLORS = {"red": "#ef4444", "yellow": "#f59e0b", "green": "#22c55e"}
@@ -27,12 +28,24 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", type=Path, default=Path("outputs/calls.csv"))
     ap.add_argument("--out", type=Path, default=Path("outputs/chisinau_ed_map.html"))
+    ap.add_argument("--base", type=Path, default=Path("outputs/base_map.html"),
+                    help="cached base map (roads + hospitals) reused in live mode")
+    ap.add_argument("--rebuild-base", action="store_true",
+                    help="rebuild the cached base map (use after changing graph/hospitals)")
     ap.add_argument("--day", help="YYYY-MM-DD (default: first day in the file)")
     ap.add_argument("--start", default="00:00", help="HH:MM")
     ap.add_argument("--end", default="23:59", help="HH:MM")
-    ap.add_argument("--max-calls", type=int, default=200, help="max dots on the map")
-    ap.add_argument("--routes", type=int, default=30, help="how many calls also get a route line")
+    ap.add_argument("--max-calls", type=int, default=None,
+                    help="max calls (default: 200 with --static, all calls in the window when live)")
+    ap.add_argument("--routes", type=int, default=None,
+                    help="static route lines (default: 30 with --static, 0 when live)")
+    ap.add_argument("--static", action="store_true",
+                    help="old behaviour: draw all calls at once instead of the live stream")
     args = ap.parse_args()
+    if args.max_calls is None:
+        args.max_calls = 200 if args.static else 10**9
+    if args.routes is None:
+        args.routes = 30 if args.static else 0
 
     df = pd.read_csv(args.csv, parse_dates=["timestamp"])
     day = args.day or df["timestamp"].dt.date.min().isoformat()
@@ -41,7 +54,26 @@ def main() -> None:
     df = df.head(args.max_calls)
     print(f"{len(df)} calls on {day} between {args.start} and {args.end}")
 
-    # 1) base map + routes for the first N calls (existing code does the routing)
+    if not args.static:
+        # LIVE mode: heavy base map (roads, hospitals) is built once and cached;
+        # each run only injects the small panel + calls payload into a copy of it.
+        if args.rebuild_base or not args.base.exists():
+            args.base.parent.mkdir(parents=True, exist_ok=True)
+            build_ed_map().save(str(args.base))
+            print(f"Built base map {args.base.resolve()}")
+        html = args.base.read_text(encoding="utf-8")
+        h1, m1 = map(int, args.start.split(":"))
+        h2, m2 = map(int, args.end.split(":"))
+        start_sec = h1 * 3600 + m1 * 60
+        end_sec = h2 * 3600 + m2 * 60 + (59 if (h2, m2) == (23, 59) else 0)
+        rows = calls_to_payload(df, start_sec)
+        panel, js = build_live_snippets(rows, start_sec, end_sec, find_map_name(html), day)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(inject_into_html(html, panel, js), encoding="utf-8")
+        print(f"Saved {args.out.resolve()}  -> open it in your browser and press Play")
+        return
+
+    # STATIC mode: base map + routes for the first N calls
     routed = df.head(args.routes)
     sample = [(r.lat, r.lon, r.triage, int(r.pediatric)) for r in routed.itertuples()]
     fmap = build_ed_map(sample_calls=sample)

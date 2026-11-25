@@ -17,36 +17,34 @@ from src.routing import (
 OUT_HTML = Path("outputs/chisinau_ed_map.html")
 
 
-def add_road_network_layer(m: folium.Map, G: nx.MultiDiGraph) -> None:
-    """Render Chișinău road edges from the cached graph (offline-safe)."""
-    road_layer = folium.FeatureGroup(name="Chișinău Road Network (Offline Graph)", show=True)
+def _edge_coords(G: nx.MultiDiGraph) -> list[list[tuple[float, float]]]:
+    """One [(lat, lon), ...] list per road edge, rounded to 5 decimals (~1 m)."""
+    lines = []
     try:
-        edges_gdf = ox.graph_to_gdfs(G, nodes=False, fill_edge_geometry=True)
-        for geom in edges_gdf.geometry:
+        geoms = ox.graph_to_gdfs(G, nodes=False, fill_edge_geometry=True).geometry
+        for geom in geoms:
             if geom is None or geom.is_empty:
                 continue
-            coords = [(float(lat), float(lon)) for lon, lat in geom.coords]
-            folium.PolyLine(
-                locations=coords,
-                color="#64748b",
-                weight=1.1,
-                opacity=0.35,
-            ).add_to(road_layer)
+            lines.append([(round(lat, 5), round(lon, 5)) for lon, lat in geom.coords])
     except Exception:
         for u, v, data in G.edges(data=True):
             if "geometry" in data:
-                coords = [(float(lat), float(lon)) for lon, lat in data["geometry"].coords]
+                lines.append([(round(lat, 5), round(lon, 5)) for lon, lat in data["geometry"].coords])
             else:
-                coords = [
-                    (float(G.nodes[u]["y"]), float(G.nodes[u]["x"])),
-                    (float(G.nodes[v]["y"]), float(G.nodes[v]["x"])),
-                ]
-            folium.PolyLine(
-                locations=coords,
-                color="#64748b",
-                weight=1.1,
-                opacity=0.35,
-            ).add_to(road_layer)
+                lines.append([
+                    (round(float(G.nodes[u]["y"]), 5), round(float(G.nodes[u]["x"]), 5)),
+                    (round(float(G.nodes[v]["y"]), 5), round(float(G.nodes[v]["x"]), 5)),
+                ])
+    return lines
+
+
+def add_road_network_layer(m: folium.Map, G: nx.MultiDiGraph) -> None:
+    """Render road edges as ONE multi-polyline (a single JS object instead of one per edge)."""
+    road_layer = folium.FeatureGroup(name="Chișinău Road Network (Offline Graph)", show=True)
+    lines = _edge_coords(G)
+    if lines:
+        folium.PolyLine(locations=lines, color="#64748b", weight=1.1, opacity=0.35,
+                        smooth_factor=1.5, no_clip=False).add_to(road_layer)
     road_layer.add_to(m)
 
 
@@ -67,7 +65,7 @@ def build_ed_map(
     avg_lon = float(hospitals_df["lon"].mean())
 
     # Default tiles=None avoids 403 tile blocks; optional tile layers can be toggled in LayerControl
-    m = folium.Map(location=[avg_lat, avg_lon], zoom_start=12, tiles=None)
+    m = folium.Map(location=[avg_lat, avg_lon], zoom_start=12, tiles=None, prefer_canvas=True)
 
     folium.TileLayer(
         tiles="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
