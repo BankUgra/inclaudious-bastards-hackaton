@@ -1,0 +1,12 @@
+id,short_name,name,ed_class,address,lat,lon,red_bays,yellow_bays,green_bays,bays_min,bays_base,icu_beds,icu_free_base,accepts_red,pediatric,ref_annual_visits,node
+1,IMU,IMSP Institutul de Medicină Urgentă,A,str. T. Ciorbă 1,46.9201769,28.883078,4,4,10,18,27,72,14,1,0,30000,451729973
+2,Sfanta Treime,IMSP SCM „Sfânta Treime”,A,str. Alecu Russo 1,47.0447248,28.8620815,4,4,10,18,27,36,7,1,0,30000,6427518703
+3,IMC,IMSP Institutul Mamei și Copilului,A,str. Burebista 93,46.9807524,28.8717374,4,4,10,18,27,64,13,1,1,30000,1016333114
+4,Ignatenco,IMSP SCM de Copii „Valentin Ignatenco”,A,str. Grenoble 149,46.9860014,28.8351613,4,4,10,18,27,9,2,0,1,30000,271247531
+5,Mosneaga,IMSP SCR „Timofei Moșneaga”,B,str. N. Testemițanu 29,46.9146667,28.9000868,2,4,4,10,15,90,18,1,0,15000,451729565
+6,Paladi,IMSP SCM „Gheorghe Paladi”,C,str. Meleștiu 20,47.006178,28.844212,1,2,0,3,5,18,4,1,0,10000,1097122859
+7,Arhanghel Mihail,IMSP SCM „Sf. Arhanghel Mihail”,C,str. Sfântul Arhanghel Mihail 38,46.9858186,28.9310099,1,2,0,3,5,15,3,1,0,10000,8851404926
+8,Toma Ciorba,IMSP SC de Boli Infecțioase „Toma Ciorbă”,C,bd. Ștefan cel Mare și Sfânt 163,47.0327291,28.8181511,1,2,0,3,5,6,1,0,0,10000,269972795
+9,Contagioase Copii,IMSP SCM de Boli Contagioase la Copii,C,str. Lomonosov 49,46.9986959,28.8259158,1,2,0,3,5,6,1,0,1,10000,5756469202
+10,Cardiologie,IMSP Institutul de Cardiologie,C,str. N. Testemițanu 29/1,46.9165635,28.9004455,1,2,0,3,5,17,3,1,0,10000,451729565
+11,Neurologie,IMSP Institutul de Neurologie și Neurochirurgie „Diomid Gherman”,C,str. Korolenko 2,46.9967323,28.823004,1,2,0,3,5,20,4,1,0,10000,277533135
