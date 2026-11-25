@@ -1,0 +1,10 @@
+simpy
+osmnx
+networkx
+ortools
+pandas
+numpy
+scipy
+streamlit
+matplotlib
+pytest
