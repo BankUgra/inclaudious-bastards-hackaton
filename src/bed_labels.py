@@ -43,14 +43,14 @@ def inject_bed_labels(html: str, map_name: str, events_path: Path = EVENTS) -> s
 _TEMPLATE = r"""
 <style>
 .bedlbl{pointer-events:none}
-.bedlbl .bl{width:126px;text-align:center;background:rgba(15,23,42,.92);color:#f8fafc;border-radius:8px;
- border:2px solid var(--c,#16a34a);padding:3px 6px;font-family:sans-serif;line-height:1.15;
+.bedlbl .bl{width:84px;text-align:center;background:rgba(15,23,42,.92);color:#f8fafc;border-radius:6px;
+ border:1.5px solid var(--c,#16a34a);padding:1px 3px;font-family:sans-serif;line-height:1.15;
  box-shadow:0 1px 4px rgba(0,0,0,.4);
  transition:border-color .45s ease,background-color .45s ease,transform .35s ease,opacity .35s ease}
-.bedlbl .nm{font-size:10px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.bedlbl .n{font-size:18px;font-weight:800;color:var(--c,#16a34a);
+.bedlbl .nm{font-size:8px;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bedlbl .n{font-size:12px;font-weight:800;color:var(--c,#16a34a);
  transition:color .45s ease,opacity .3s ease}
-.bedlbl .ryg{font-size:10px;color:#94a3b8;white-space:nowrap;transition:opacity .3s ease}
+.bedlbl .ryg{font-size:8px;color:#94a3b8;white-space:nowrap;transition:opacity .3s ease}
 </style>
 <script>
 (function(){
@@ -60,7 +60,7 @@ function init(){
   if(!map){ console.error('bed labels: map not found', CFG.map); return; }
   var clock = document.getElementById('live-clock');
   var items = CFG.hospitals.map(function(h){
-    var icon = L.divIcon({className:'bedlbl', iconSize:[126,54], iconAnchor:[63,96],
+    var icon = L.divIcon({className:'bedlbl', iconSize:[84,34], iconAnchor:[42,70],
       html:'<div class="bl"><div class="nm"></div><div class="n"></div><div class="ryg"></div></div>'});
     var mk = L.marker([h.lat,h.lon], {icon:icon, interactive:false, keyboard:false, zIndexOffset:1000}).addTo(map);
     var el = mk.getElement();

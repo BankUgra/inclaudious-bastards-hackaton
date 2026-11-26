@@ -110,7 +110,7 @@ _PANEL = """
 #live-panel button{cursor:pointer}#live-panel button:hover{background:#334155}
 #live-panel input[type=number]{width:64px}
 #live-panel .pill{display:inline-block;min-width:34px;text-align:center;border-radius:10px;padding:1px 8px;font-weight:700;color:#0f172a}
-#live-feed{margin-top:8px;max-height:110px;overflow:hidden;border-top:1px solid rgba(148,163,184,.2);padding-top:6px}
+#live-feed{margin-top:8px;height:110px;overflow:hidden;border-top:1px solid rgba(148,163,184,.2);padding-top:6px}
 #live-feed div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.9}
 .live-pulse{position:relative;width:0;height:0}
 .live-pulse i{position:absolute;left:-14px;top:-14px;width:28px;height:28px;border-radius:50%;
@@ -135,14 +135,6 @@ _PANEL = """
       <option value="poisson">Poisson process</option>
     </select>
     <span id="live-rate-wrap" style="display:none"><input id="live-rate" type="number" min="1" step="1"> /h</span>
-  </div>
-  <div class="row">
-    <span style="color:#94a3b8">Keep on map</span>
-    <select id="live-keep">
-      <option value="0">all calls</option><option value="1800">last 30 min</option>
-      <option value="7200">last 2 h</option>
-      <option value="-1">until patient arrives at hospital</option>
-    </select>
   </div>
   <div class="row">Calls: <b id="live-total">0</b>
     <span class="pill" id="live-r" style="background:#ef4444">0</span>
@@ -326,10 +318,6 @@ function init(){
       .bindTooltip(fmt(t).slice(0,5)+' '+c[5]+' ('+c[3]+')')
       .bindPopup(c[7], {maxWidth:250})
       .addTo(layer);
-    // pulse ring
-    var ring = L.marker([c[1], c[2]], {interactive:false, keyboard:false,
-        icon:L.divIcon({className:'live-pulse', html:'<i style="--c:'+col+'"></i>', iconSize:[0,0]})}).addTo(layer);
-    setTimeout(function(){ layer.removeLayer(ring); }, 1900);
     shown.push({t:t, marker:mk, id:c[4] != null ? String(c[4]) : null});
     counts.total++; counts[c[3]]++;
     $('live-total').textContent = counts.total;
@@ -424,18 +412,13 @@ function init(){
   }
 
   function prune(){
-    var keep = parseInt($('live-keep').value, 10);
-    if(!keep) return;
-    if(keep < 0){                      // "until patient arrives at hospital" (needs the replay + dispatch data)
-      if($('live-mode').value !== 'replay') return;
-      shown = shown.filter(function(e){
-        var a = e.id !== null ? arrivalSec[e.id] : undefined;
-        if(a !== undefined && simT >= a){ layer.removeLayer(e.marker); return false; }
-        return true;
-      });
-      return;
-    }
-    while(shown.length && shown[0].t < simT - keep){ layer.removeLayer(shown.shift().marker); }
+    // a call stays on the map until its patient has arrived at the hospital (replay mode + dispatch data)
+    if($('live-mode').value !== 'replay') return;
+    shown = shown.filter(function(e){
+      var a = e.id !== null ? arrivalSec[e.id] : undefined;
+      if(a !== undefined && simT >= a){ layer.removeLayer(e.marker); return false; }
+      return true;
+    });
   }
 
   function clearAll(){
@@ -507,7 +490,6 @@ function init(){
     $('live-rate-wrap').style.display = this.value==='poisson' ? '' : 'none';
     var w = playing; setPlaying(false); reset(); if(w) setPlaying(true);
   };
-  $('live-keep').onchange = prune;
   $('live-clock').textContent = fmt(simT);
   updateSummary(simT);
 }
