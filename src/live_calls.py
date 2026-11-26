@@ -345,8 +345,11 @@ function init(){
     var from = seg.from, to = seg.to;
     var t0 = seg.t0 * 60, t1 = seg.t1 * 60;  // convert minutes to seconds
 
+    // Use route coordinates if available, otherwise fall back to straight line
+    var routeCoords = seg.route && seg.route.length > 0 ? seg.route : [from, to];
+
     // Create the route line
-    var line = L.polyline([from, to], {
+    var line = L.polyline(routeCoords, {
       color: col,
       weight: seg.kind === 'to_hospital' ? 5 : 4,
       opacity: 0.8,
@@ -369,6 +372,7 @@ function init(){
       marker: carMarker,
       from: from,
       to: to,
+      route: routeCoords,
       kind: seg.kind,
       car: seg.car
     });
@@ -387,10 +391,33 @@ function init(){
         activeRoutes.splice(i, 1);
         continue;
       }
-      // Animate car position
+      // Animate car position along the route
       var progress = (t - r.t0) / (r.t1 - r.t0);
-      var lat = r.from[0] + (r.to[0] - r.from[0]) * progress;
-      var lon = r.from[1] + (r.to[1] - r.from[1]) * progress;
+      var lat, lon;
+      
+      if(r.route && r.route.length > 2){
+        // Interpolate along the multi-point route
+        var totalSegments = r.route.length - 1;
+        var segmentProgress = progress * totalSegments;
+        var segmentIndex = Math.floor(segmentProgress);
+        var segmentT = segmentProgress - segmentIndex;
+        
+        if(segmentIndex >= totalSegments){
+          // At the end
+          lat = r.route[r.route.length - 1][0];
+          lon = r.route[r.route.length - 1][1];
+        } else {
+          var p1 = r.route[segmentIndex];
+          var p2 = r.route[segmentIndex + 1];
+          lat = p1[0] + (p2[0] - p1[0]) * segmentT;
+          lon = p1[1] + (p2[1] - p1[1]) * segmentT;
+        }
+      } else {
+        // Fallback to straight line interpolation
+        lat = r.from[0] + (r.to[0] - r.from[0]) * progress;
+        lon = r.from[1] + (r.to[1] - r.from[1]) * progress;
+      }
+      
       r.marker.setLatLng([lat, lon]);
       i++;
     }
