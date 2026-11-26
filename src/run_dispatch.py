@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import heapq
 import json
-import math
 from collections import OrderedDict
 from pathlib import Path
 
@@ -38,15 +37,15 @@ SEV = {"red": Sev.RED, "yellow": Sev.YELLOW, "green": Sev.GREEN}
 
 
 # --------------------------------------------------------------------------- hospitals
-def build_hospitals(df: pd.DataFrame, bays_mult: float) -> tuple[list[Hospital], dict[str, dict]]:
-    """hospital_nodes.csv rows -> dispatch.Hospital objects (+ eligibility flags kept on the side)."""
+def build_hospitals(df: pd.DataFrame, bays_mult: float = 1.0) -> tuple[list[Hospital], dict[str, dict]]:
+    """hospital_nodes.csv rows -> dispatch.Hospital objects using exact bay counts from the table."""
     hospitals, meta = [], {}
     for _, r in df.iterrows():
         hid = str(int(r["id"]))
         beds = {
-            Sev.RED: math.ceil(int(r["red_bays"]) * bays_mult),
-            Sev.YELLOW: math.ceil(int(r["yellow_bays"]) * bays_mult),
-            Sev.GREEN: math.ceil(int(r["green_bays"]) * bays_mult),
+            Sev.RED: int(r["red_bays"]),
+            Sev.YELLOW: int(r["yellow_bays"]),
+            Sev.GREEN: int(r["green_bays"]),
         }
         hospitals.append(Hospital(hid, (float(r["lat"]), float(r["lon"])), beds, int(r["icu_beds"])))
         meta[hid] = {
@@ -151,6 +150,8 @@ class Simulation:
         self.patients: dict[str, dict] = {}
         self.snapshots: list[dict] = []
         self._last_snap = -1e9
+        self.bed_events: list[list] = []
+        self._occ: dict[str, tuple] = {}
 
     # ---- event queue
     def push(self, t: float, kind: str, car: str | None = None, **kw) -> None:
@@ -218,8 +219,9 @@ class Simulation:
         here = self.d.cars[car].position
         if here == base:
             return
+        delay = 0.03
         dt = self.eta.base.eta(here, base)
-        t = self._start(car, "return", now, here, base, dt)
+        t = self._start(car, "return", now + delay, here, base, dt)
         self.push(t, "home", car)
 
     # ---- event handlers
@@ -236,7 +238,7 @@ class Simulation:
 
     def on_pickup(self, t: float, car: str) -> None:
         pid = self.d.cars[car].patient_id
-        self._close(car, t - self.scene)     # the drive ended when the car reached the patient
+        self._close(car, t - self.scene)
         cmds = self.d.on_pickup(car, t)
         self.patients[pid]["t_pickup"] = round(t, 2)
         self.issue(cmds, t)
@@ -249,7 +251,7 @@ class Simulation:
         rec["t_arrival"] = round(t - self.handover, 2)
         self._close(car, t - self.handover)
         cmds = self.d.on_arrival(car, t)
-        self._go_home(car, t)                # car is IDLE in the dispatcher and drives home meanwhile
+        self._go_home(car, t)
         self.issue(cmds, t)
 
     def on_home(self, t: float, car: str) -> None:
@@ -257,7 +259,6 @@ class Simulation:
         self.d.update_car_position(car, self.d.hospitals[self.d.cars[car].base].location)
 
     def on_tick(self, t: float) -> None:
-        # keep positions of idle-returning and to-patient cars fresh: ETA of "nearest car" depends on it
         for car, s in self.seg.items():
             if s and s["kind"] in ("return", "to_patient"):
                 self.d.update_car_position(car, self.pos(car, t))
@@ -269,6 +270,14 @@ class Simulation:
                                    "busy_cars": sum(1 for v in st["cars"].values() if v[0] != "idle"),
                                    "hospitals": st["hospitals"]})
 
+    def _track(self, t: float) -> None:
+        """Log every change of ED bed occupancy: [t, hospital_id, occ_green, occ_yellow, occ_red, icu_occ]."""
+        for hid, h in self.d.hospitals.items():
+            cur = (h.occupied[Sev.GREEN], h.occupied[Sev.YELLOW], h.occupied[Sev.RED], h.icu_occupied)
+            if self._occ.get(hid, (0, 0, 0, 0)) != cur:
+                self._occ[hid] = cur
+                self.bed_events.append([round(t, 2), hid, *cur])
+
     # ---- main loop
     def run(self, calls: pd.DataFrame, start_min: float, end_min: float, grace_min: float) -> None:
         for r in calls.itertuples():
@@ -277,27 +286,30 @@ class Simulation:
             self.push(t, "call", row={"call_id": int(r.call_id), "lat": float(r.lat), "lon": float(r.lon),
                                       "triage": r.triage, "pediatric": int(r.pediatric)})
         t = start_min
-        while t <= end_min + grace_min:          # minute ticks
+        while t <= end_min + grace_min:
             self.push(t, "tick")
             t += self.tick_min
+        self._track(start_min)
         horizon = end_min + grace_min
         while self.heap:
             t, _, kind, car, ver, kw = heapq.heappop(self.heap)
             if t > horizon:
                 break
             if car is not None and ver != self.ver[car]:
-                continue                          # superseded (car was redirected / preempted)
+                continue
             if kind == "call":
                 self.on_call(t, kw["row"])
             elif kind == "tick":
                 self.on_tick(t)
+                self._track(t)
             elif kind == "pickup":
                 self.on_pickup(t, car)
             elif kind == "arrival":
                 self.on_arrival(t, car)
+                self._track(t)
             elif kind == "home":
                 self.on_home(t, car)
-        for car in list(self.seg):               # unfinished movements at the horizon
+        for car in list(self.seg):
             if self.seg[car]:
                 self.segments.append(self.seg[car])
                 self.seg[car] = None
@@ -322,7 +334,7 @@ def main() -> None:
     ap.add_argument("--start", default="00:00")
     ap.add_argument("--end", default="23:59")
     ap.add_argument("--cars-per-hospital", type=int, default=3)
-    ap.add_argument("--bays-mult", type=float, default=1.5)
+    ap.add_argument("--bays-mult", type=float, default=1.0)
     ap.add_argument("--scene-min", type=float, default=5.0, help="minutes spent on scene before leaving")
     ap.add_argument("--handover-min", type=float, default=0.0, help="minutes between arriving and being admitted")
     ap.add_argument("--snap-min", type=float, default=5.0, help="hospital snapshot interval")
@@ -367,6 +379,7 @@ def main() -> None:
                              "from": _pt(s["from"]), "to": _pt(s["to"])} for s in sim.segments),
                            key=lambda s: s["t0"]),
         "snapshots": sim.snapshots,
+        "bed_events": sim.bed_events,
         "log": d.log,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)

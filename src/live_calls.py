@@ -5,10 +5,10 @@ Instead of drawing every call at once, the calls appear one by one on a
 simulated clock while you watch the map. Two arrival modes (switchable in the
 on-map panel):
 
-  * replay  - calls appear at their real timestamps from calls.csv, sped up by
+- replay  - calls appear at their real timestamps from calls.csv, sped up by
               a factor (the generator already made those arrivals Poisson-like,
               with daily patterns).
-  * poisson - timestamps are ignored; arrivals are drawn on the fly from a
+- poisson - timestamps are ignored; arrivals are drawn on the fly from a
               Poisson process: inter-arrival time ~ Exponential(lambda), with
               lambda set by a "calls / hour" box. Call attributes (location,
               triage, type...) are sampled from the calls in the window.
@@ -59,6 +59,9 @@ def build_live_snippets(
     map_name: str,
     day_label: str,
     clear_static_dots: bool = False,
+    dispatch_segments: list | None = None,
+    snapshots: list | None = None,
+    hospitals: list | None = None,
 ) -> tuple[str, str]:
     """Return (panel_html_with_css, js) ready to be injected into a Folium/Leaflet page."""
     hours = max((end_sec - start_sec) / 3600.0, 1e-6)
@@ -72,6 +75,9 @@ def build_live_snippets(
         "colors": TRIAGE_COLORS,
         "clearStatic": clear_static_dots,
         "calls": rows,
+        "segments": dispatch_segments or [],
+        "snapshots": snapshots or [],
+        "hospitals": hospitals or [],
     }
     js = _JS.replace("__CONFIG__", json.dumps(cfg, separators=(",", ":")))
     return _PANEL, js
@@ -162,15 +168,136 @@ function init(){
   }
 
   var layer = L.layerGroup().addTo(map);
+  var routeLayer = L.layerGroup().addTo(map);
   var calls = CFG.calls;
+  var segments = CFG.segments || [];
+  var hospCount = (CFG.hospitals && CFG.hospitals.length) ? CFG.hospitals.length : 11;
   $('live-day').textContent = CFG.day;
   $('live-rate').value = CFG.defaultRate;
 
+  // IDs that actually have a dispatch route anywhere in the simulation
+  var everRoutedIds = {};
+  segments.forEach(function(s){
+    if((s.kind === 'to_patient' || s.kind === 'to_hospital') && s.patient != null){
+      everRoutedIds[String(s.patient)] = true;
+    }
+  });
+
+  // Track which calls have arrived so far
+  var arrivedCallIds = {};
+
   var simT = CFG.startSec, playing = false, last = null;
   var idx = 0;                 // replay cursor
+  var segIdx = 0;              // segments cursor
+  var routedSegIdx = 0;        // cursor for counting routed calls
+  var routedIds = {};          // unique patient/call IDs that have received a dispatch route
+  var routedCount = 0;
   var nextPoisson = null;      // next Poisson arrival time (sim seconds)
   var shown = [];              // {t, marker}
+  var activeRoutes = [];       // {t0, t1, polyline, marker}
   var counts = {total:0, red:0, yellow:0, green:0};
+
+  // Segment colors
+  var segColors = {
+    'to_patient': '#3b82f6',
+    'to_hospital': '#ef4444',
+    'return': '#94a3b8'
+  };
+
+  function collectSummarySlots(){
+    var slots = [];
+    var panel = $('live-panel');
+    var candidates = document.querySelectorAll('div, p, span, li');
+    var idxCounter = 0;
+
+    for(var i = 0; i < candidates.length; i++){
+      var el = candidates[i];
+      if(panel && panel.contains(el)) continue;
+      if(el.children.length > 6) continue;
+      var txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if(txt.indexOf('Hospitals:') !== -1 && txt.indexOf('Calls:') !== -1 && txt.indexOf('Routed:') !== -1){
+        var hasInnerMatch = false;
+        for(var j = 0; j < el.children.length; j++){
+          var ctxt = (el.children[j].textContent || '');
+          if(ctxt.indexOf('Hospitals:') !== -1 && ctxt.indexOf('Routed:') !== -1){
+            hasInnerMatch = true;
+            break;
+          }
+        }
+        if(hasInnerMatch) continue;
+
+        var hId = 'sum-left-h-' + idxCounter;
+        var cId = 'sum-left-c-' + idxCounter;
+        var rId = 'sum-left-r-' + idxCounter;
+        var uId = 'sum-left-u-' + idxCounter;
+        idxCounter++;
+
+        el.innerHTML =
+          'Hospitals: <b id="' + hId + '">0</b> | ' +
+          'Calls: <b id="' + cId + '">0</b> ' +
+          '(Routed: <b id="' + rId + '">0</b>, Unrouted: <b id="' + uId + '">0</b>)';
+
+        slots.push({
+          h: $(hId),
+          c: $(cId),
+          r: $(rId),
+          u: $(uId)
+        });
+      }
+    }
+    return slots;
+  }
+
+  var summarySlots = collectSummarySlots();
+
+  function syncRouted(tSec){
+    var curMin = tSec / 60.0;
+    while(routedSegIdx < segments.length && segments[routedSegIdx].t0 <= curMin){
+      var s = segments[routedSegIdx];
+      if((s.kind === 'to_patient' || s.kind === 'to_hospital') && s.patient != null){
+        var pid = String(s.patient);
+        if(arrivedCallIds[pid] && everRoutedIds[pid] && !routedIds[pid]){
+          routedIds[pid] = true;
+          routedCount++;
+        }
+      }
+      routedSegIdx++;
+    }
+  }
+
+  function updateSummary(tSec){
+    if(!summarySlots || !summarySlots.length){
+      summarySlots = collectSummarySlots();
+    }
+    if(!summarySlots || !summarySlots.length) return;
+
+    var mode = ($('live-mode') && $('live-mode').value) ? $('live-mode').value : 'replay';
+    var totalCalls = Math.max(0, counts.total || 0);
+    var routed = 0;
+
+    if(mode === 'replay'){
+      syncRouted(tSec);
+      routed = Math.min(totalCalls, Math.max(0, routedCount || 0));
+    } else {
+      var ratio = (calls && calls.length && routedCount > 0)
+        ? Math.min(1, routedCount / calls.length)
+        : 0.85;
+      routed = Math.min(totalCalls, Math.round(totalCalls * ratio));
+    }
+
+    var unrouted = Math.max(0, totalCalls - routed);
+    var nextKey = hospCount + '|' + totalCalls + '|' + routed + '|' + unrouted;
+
+    summarySlots.forEach(function(s){
+      if(!s || !s.h || !s.c || !s.r || !s.u) return;
+      if(s._lastKey === nextKey) return;
+      s._lastKey = nextKey;
+      s.h.textContent = String(hospCount);
+      s.c.textContent = String(totalCalls);
+      s.r.textContent = String(routed);
+      s.u.textContent = String(unrouted);
+    });
+  }
 
   function expSample(ratePerSec){ return -Math.log(1 - Math.random()) / ratePerSec; }
   function rateSec(){ return Math.max(1, parseFloat($('live-rate').value)||CFG.defaultRate) / 3600; }
@@ -181,6 +308,7 @@ function init(){
   }
 
   function addCall(c, t){
+    if(c[4] != null) arrivedCallIds[String(c[4])] = true;
     var col = CFG.colors[c[3]] || '#3b82f6';
     var mk = L.circleMarker([c[1], c[2]], {radius:6, color:'#fff', weight:1.2, fill:true,
         fillColor:col, fillOpacity:.95})
@@ -201,6 +329,62 @@ function init(){
     while(feed.children.length > 6) feed.removeChild(feed.lastChild);
   }
 
+  function addSegment(seg, t){
+    var col = segColors[seg.kind] || '#3b82f6';
+    var from = seg.from, to = seg.to;
+    var t0 = seg.t0 * 60, t1 = seg.t1 * 60;  // convert minutes to seconds
+
+    // Create the route line
+    var line = L.polyline([from, to], {
+      color: col,
+      weight: seg.kind === 'to_hospital' ? 5 : 4,
+      opacity: 0.8,
+      dashArray: seg.kind === 'return' ? '6 6' : null
+    }).addTo(routeLayer);
+
+    // Create moving car marker
+    var carMarker = L.circleMarker(from, {
+      radius: 5,
+      color: '#fff',
+      weight: 2,
+      fillColor: col,
+      fillOpacity: 1
+    }).addTo(routeLayer);
+
+    activeRoutes.push({
+      t0: t0,
+      t1: t1,
+      line: line,
+      marker: carMarker,
+      from: from,
+      to: to,
+      kind: seg.kind,
+      car: seg.car
+    });
+  }
+
+  function updateRoutes(t){
+    var i = 0;
+    while(i < activeRoutes.length){
+      var r = activeRoutes[i];
+      if(t < r.t0){
+        i++; continue;
+      }
+      if(t >= r.t1){
+        routeLayer.removeLayer(r.line);
+        routeLayer.removeLayer(r.marker);
+        activeRoutes.splice(i, 1);
+        continue;
+      }
+      // Animate car position
+      var progress = (t - r.t0) / (r.t1 - r.t0);
+      var lat = r.from[0] + (r.to[0] - r.from[0]) * progress;
+      var lon = r.from[1] + (r.to[1] - r.from[1]) * progress;
+      r.marker.setLatLng([lat, lon]);
+      i++;
+    }
+  }
+
   function prune(){
     var keep = parseInt($('live-keep').value, 10);
     if(!keep) return;
@@ -209,14 +393,18 @@ function init(){
 
   function clearAll(){
     layer.clearLayers(); shown = [];
+    routeLayer.clearLayers(); activeRoutes = [];
     counts = {total:0, red:0, yellow:0, green:0};
+    arrivedCallIds = {};
+    routedIds = {}; routedCount = 0; routedSegIdx = 0;
     ['total','r','y','g'].forEach(function(k){ $('live-'+k).textContent = 0; });
     $('live-feed').innerHTML = '';
   }
 
   function reset(){
-    clearAll(); simT = CFG.startSec; idx = 0; nextPoisson = null; last = null;
+    clearAll(); simT = CFG.startSec; idx = 0; segIdx = 0; nextPoisson = null; last = null;
     $('live-clock').textContent = fmt(simT);
+    updateSummary(simT);
   }
 
   function step(now){
@@ -233,6 +421,11 @@ function init(){
         if(calls[idx][0] >= CFG.startSec) addCall(calls[idx], calls[idx][0]);
         idx++;
       }
+      // Add dispatch segments based on time
+      while(segIdx < segments.length && segments[segIdx].t0 * 60 <= newT){
+        addSegment(segments[segIdx], newT);
+        segIdx++;
+      }
     } else {
       if(nextPoisson === null) nextPoisson = simT + expSample(rateSec());
       while(nextPoisson <= newT){
@@ -241,8 +434,11 @@ function init(){
         nextPoisson += expSample(rateSec());
       }
     }
+
+    updateRoutes(newT);
     simT = newT;
     $('live-clock').textContent = fmt(simT);
+    updateSummary(simT);
     prune();
     if(simT >= CFG.endSec){ setPlaying(false); $('live-state').textContent = 'finished'; return; }
     requestAnimationFrame(step);
@@ -266,6 +462,7 @@ function init(){
   };
   $('live-keep').onchange = prune;
   $('live-clock').textContent = fmt(simT);
+  updateSummary(simT);
 }
 if(document.readyState === 'complete') init(); else window.addEventListener('load', init);
 })();

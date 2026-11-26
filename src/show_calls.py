@@ -5,10 +5,14 @@ Draw calls from a CSV (made by call_generator) on the Chisinau hospital map.
     python -m src.show_calls --start 08:00 --end 10:00        # only a time window
     python -m src.show_calls --day 2026-11-24 --routes 50
     python -m src.show_calls --csv outputs/calls.csv --out outputs/other_name.html
+    python -m src.show_calls --dispatch --day 2026-11-23 --start 08:00 --end 12:00
 
 All calls in the window are shown as dots (colored by triage, with a popup).
 Only the first --routes of them also get a route line to the nearest hospital,
 because computing routes for thousands of calls makes the map very slow.
+
+--dispatch also draws the ambulance routes from outputs/dispatch_events.json
+(road-following lines: to patient, to hospital, return to base).
 """
 from __future__ import annotations
 
@@ -41,6 +45,8 @@ def main() -> None:
                     help="static route lines (default: 30 with --static, 0 when live)")
     ap.add_argument("--static", action="store_true",
                     help="old behaviour: draw all calls at once instead of the live stream")
+    ap.add_argument("--dispatch", action="store_true",
+                    help="draw ambulance routes from outputs/dispatch_events.json")
     args = ap.parse_args()
     if args.max_calls is None:
         args.max_calls = 200 if args.static else 10**9
@@ -57,19 +63,45 @@ def main() -> None:
     if not args.static:
         # LIVE mode: heavy base map (roads, hospitals) is built once and cached;
         # each run only injects the small panel + calls payload into a copy of it.
-        if args.rebuild_base or not args.base.exists():
-            args.base.parent.mkdir(parents=True, exist_ok=True)
-            build_ed_map().save(str(args.base))
-            print(f"Built base map {args.base.resolve()}")
-        html = args.base.read_text(encoding="utf-8")
+        if args.dispatch:
+            # dispatch routes are added to the map, so the cached base map can't be reused
+            from src.route_map import add_dispatch_routes
+            fmap = build_ed_map()
+            add_dispatch_routes(fmap)
+            html = fmap.get_root().render()
+            # Load dispatch segments for animation
+            import json
+            events_path = Path("outputs/dispatch_events.json")
+            if events_path.exists():
+                dispatch_data = json.loads(events_path.read_text(encoding="utf-8"))
+                segments = dispatch_data.get("segments", [])
+                snapshots = dispatch_data.get("snapshots", [])
+                hospitals_data = dispatch_data.get("hospitals", [])
+            else:
+                segments = []
+                snapshots = []
+                hospitals_data = []
+        else:
+            if args.rebuild_base or not args.base.exists():
+                args.base.parent.mkdir(parents=True, exist_ok=True)
+                build_ed_map().save(str(args.base))
+                print(f"Built base map {args.base.resolve()}")
+            html = args.base.read_text(encoding="utf-8")
+            segments = []
+            snapshots = []
+            hospitals_data = []
         h1, m1 = map(int, args.start.split(":"))
         h2, m2 = map(int, args.end.split(":"))
         start_sec = h1 * 3600 + m1 * 60
         end_sec = h2 * 3600 + m2 * 60 + (59 if (h2, m2) == (23, 59) else 0)
         rows = calls_to_payload(df, start_sec)
-        panel, js = build_live_snippets(rows, start_sec, end_sec, find_map_name(html), day)
+        panel, js = build_live_snippets(rows, start_sec, end_sec, find_map_name(html), day, dispatch_segments=segments, snapshots=snapshots, hospitals=hospitals_data)
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(inject_into_html(html, panel, js), encoding="utf-8")
+        out_html = inject_into_html(html, panel, js)
+        if args.dispatch:
+            from src.bed_labels import inject_bed_labels
+            out_html = inject_bed_labels(out_html, find_map_name(html))
+        args.out.write_text(out_html, encoding="utf-8")
         print(f"Saved {args.out.resolve()}  -> open it in your browser and press Play")
         return
 
@@ -77,6 +109,10 @@ def main() -> None:
     routed = df.head(args.routes)
     sample = [(r.lat, r.lon, r.triage, int(r.pediatric)) for r in routed.itertuples()]
     fmap = build_ed_map(sample_calls=sample)
+
+    if args.dispatch:
+        from src.route_map import add_dispatch_routes
+        add_dispatch_routes(fmap)
 
     # 2) a dot for every call in the window, one toggleable layer per triage level
     layers = {t: folium.FeatureGroup(name=f"Calls: {t}", show=True) for t in TRIAGE_COLORS}
