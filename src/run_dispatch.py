@@ -29,7 +29,7 @@ from pathlib import Path
 import pandas as pd
 
 from src.dispatch import (
-    Config, Dispatcher, ETAProvider, HaversineETA, Hospital, Patient, Sev,
+    Config, Dispatcher, ETAProvider, GreedyDispatcher, HaversineETA, Hospital, Patient, Sev,
 )
 
 Point = tuple[float, float]
@@ -167,11 +167,11 @@ class Simulation:
         """Get route coordinates along actual roads between two points."""
         if not self.use_route_coords:
             return [[round(a[0], 6), round(a[1], 6)], [round(b[0], 6), round(b[1], 6)]]
-        
+
         cache_key = (a, b)
         if cache_key in self._route_cache:
             return self._route_cache[cache_key]
-        
+
         try:
             node_a = int(self._ox.nearest_nodes(self.G, X=[a[1]], Y=[a[0]])[0])
             node_b = int(self._ox.nearest_nodes(self.G, X=[b[1]], Y=[b[0]])[0])
@@ -215,7 +215,7 @@ class Simulation:
     def _start(self, car: str, kind: str, t0: float, a: Point, b: Point, dt: float, **info) -> float:
         self.ver[car] += 1
         route_coords = self._get_route_coords(a, b)
-        self.seg[car] = {"car": car, "kind": kind, "t0": t0, "t1": t0 + dt, "from": a, "to": b, 
+        self.seg[car] = {"car": car, "kind": kind, "t0": t0, "t1": t0 + dt, "from": a, "to": b,
                          "route": route_coords, **info}
         return t0 + dt
 
@@ -361,7 +361,10 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", type=Path, default=Path("outputs/calls.csv"))
     ap.add_argument("--hospitals", type=Path, default=Path("configs/hospital_nodes.csv"))
-    ap.add_argument("--out", type=Path, default=Path("outputs/dispatch_events.json"))
+    ap.add_argument("--out", type=Path, default=None,
+                    help="default: outputs/dispatch_events.json (smart) or outputs/dispatch_events_greedy.json")
+    ap.add_argument("--algo", choices=["smart", "greedy"], default="smart",
+                    help="smart = our dispatcher; greedy = baseline (nearest car, nearest hospital)")
     ap.add_argument("--day", help="YYYY-MM-DD (default: first day in the file)")
     ap.add_argument("--start", default="00:00")
     ap.add_argument("--end", default="23:59")
@@ -375,6 +378,9 @@ def main() -> None:
     ap.add_argument("--eta", choices=["graph", "haversine"], default="graph")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
+    if args.out is None:
+        args.out = Path("outputs/dispatch_events.json" if args.algo == "smart"
+                        else "outputs/dispatch_events_greedy.json")
 
     from src.routing import load_hospitals_table
     hosp_df = load_hospitals_table(args.hospitals)
@@ -392,7 +398,8 @@ def main() -> None:
     df = df.set_index("timestamp").between_time(args.start, args.end).reset_index()
     print(f"{len(df)} calls on {day} between {args.start} and {args.end}")
 
-    d = Dispatcher(hospitals, eta, Config(), cars_per_hospital=args.cars_per_hospital, seed=args.seed)
+    Algo = Dispatcher if args.algo == "smart" else GreedyDispatcher
+    d = Algo(hospitals, eta, Config(), cars_per_hospital=args.cars_per_hospital, seed=args.seed)
     sim = Simulation(d, eta, args.scene_min, args.handover_min, args.snap_min)
     start_min, end_min = _hm(args.start), _hm(args.end)
     sim.run(df, start_min, end_min, args.grace_min)
@@ -400,13 +407,17 @@ def main() -> None:
     out = {
         "meta": {"day": day, "start_min": start_min, "end_min": end_min, "eta": args.eta,
                  "cars_per_hospital": args.cars_per_hospital, "bays_mult": args.bays_mult,
-                 "scene_min": args.scene_min, "handover_min": args.handover_min, "seed": args.seed},
+                 "scene_min": args.scene_min, "handover_min": args.handover_min, "seed": args.seed,
+                 "algo": args.algo},
         "hospitals": [{"id": h.id, "short_name": meta[h.id]["short_name"], "lat": h.location[0],
                        "lon": h.location[1], "beds": {s.name.lower(): h.beds[s] for s in Sev},
                        "icu": h.icu_beds, **{k: meta[h.id][k] for k in ("pediatric", "accepts_red")}}
                       for h in hospitals],
         "cars": [{"id": c.id, "base": c.base} for c in d.cars.values()],
-        "patients": [{**p, "location": _pt(p["location"])} for p in sim.patients.values()],
+        "patients": [{**p, "location": _pt(p["location"]),
+                      "t_bed": (round(d.admitted_at[p["id"]], 2) if p["id"] in d.admitted_at else None),
+                      "bed_level_actual": (d.admitted_level[p["id"]].name.lower() if p["id"] in d.admitted_level else None)}
+                     for p in sim.patients.values()],
         "segments": sorted(({**s, "t0": round(s["t0"], 2), "t1": round(s["t1"], 2),
                              "from": _pt(s["from"]), "to": _pt(s["to"])} for s in sim.segments),
                            key=lambda s: s["t0"]),

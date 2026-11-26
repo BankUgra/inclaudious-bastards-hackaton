@@ -175,6 +175,8 @@ class Dispatcher:
         self.now = 0.0
         self.log: list[str] = []
         self._walkins = 0
+        self.admitted_at: dict[str, float] = {}   # patient id -> time he got an ED bed
+        self.admitted_level: dict[str, Sev] = {}  # patient id -> bed level he actually got
 
     # ---------------------------------------------------------------- public API
     def add_patient(self, patient: Patient, now: float) -> list[Command]:
@@ -294,6 +296,8 @@ class Dispatcher:
 
     def _admit(self, h: Hospital, pid: str, sev: Sev, lvl: Sev) -> None:
         lo, hi, mode = self.cfg.service_minutes[sev]
+        self.admitted_at[pid] = self.now
+        self.admitted_level[pid] = lvl
         h.occupied[lvl] += 1
         h.stays[pid] = Stay(pid, sev, lvl, self.now + self.rng.triangular(lo, hi, mode),
                             self.rng.random() < self.cfg.icu_prob[sev])
@@ -447,3 +451,49 @@ class Dispatcher:
 
     def _log(self, msg: str) -> None:
         self.log.append(f"[{self.now:7.1f}] {msg}")
+
+
+# --------------------------------------------------------------------------- baseline
+class GreedyDispatcher(Dispatcher):
+    """BASELINE for comparison: "send the nearest ambulance to the nearest hospital".
+
+    Differences from Dispatcher:
+      * patients are served first-come-first-served (severity is ignored, no preemption)
+      * the hospital is simply the one with the shortest travel time from the patient
+        (no bed accounting, no reservations, no load balancing, no diversion)
+      * if the hospital has no free bed when the car arrives, the patient waits in the hall
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cfg.allow_preemption = False
+
+    def _hospital_choice(self, sev, etas, allow_displace=True, exclude=frozenset()):
+        cand = [(m, h) for h, m in etas.items() if h in self.hospitals and h not in exclude]
+        if not cand:
+            return None
+        m, h = min(cand)
+        return Choice(m, h, None)      # level None: no bed reserved
+
+    def _dispatch_pending(self) -> list[Command]:
+        cmds: list[Command] = []
+        for p in sorted(self.pending, key=lambda p: p.created_at):     # FIFO
+            car = self._choose_car(p)
+            if car is None:
+                break
+            self.pending.remove(p)
+            a = Assignment(p, car.id)
+            ch = self._hospital_choice(p.severity, self.eta.eta_to_hospitals(p.location))
+            if ch:
+                a.hospital_id = ch.hospital_id
+            self.assign[p.id] = a
+            car.state, car.patient_id = CarState.TO_PATIENT, p.id
+            cmds.append(Command(car.id, "go_to_patient", p.location, p.id, a.hospital_id))
+            self._log(f"{p.id} [{p.severity.name}] <- {car.id}, nearest hospital={a.hospital_id}")
+        return cmds
+
+    def _assign_undecided(self) -> list[Command]:
+        return []
+
+    def _resolve_overbooking(self) -> list[Command]:
+        return []

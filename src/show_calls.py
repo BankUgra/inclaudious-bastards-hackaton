@@ -81,6 +81,8 @@ def main() -> None:
                     help="old behaviour: draw all calls at once instead of the live stream")
     ap.add_argument("--dispatch", action="store_true",
                     help="draw ambulance routes from outputs/dispatch_events.json")
+    ap.add_argument("--events", type=Path, default=Path("outputs/dispatch_events.json"),
+                    help="dispatch result to show, e.g. outputs/dispatch_events_greedy.json for the baseline")
     ap.add_argument("--no-serve", action="store_true",
                     help="only write the HTML; do not start the local web server / open the browser")
     args = ap.parse_args()
@@ -101,13 +103,15 @@ def main() -> None:
         # each run only injects the small panel + calls payload into a copy of it.
         if args.dispatch:
             # dispatch routes are added to the map, so the cached base map can't be reused
+            import src.route_map as _rm
             from src.route_map import add_dispatch_routes
+            _rm.EVENTS = args.events
             fmap = build_ed_map()
             add_dispatch_routes(fmap)
             html = fmap.get_root().render()
             # Load dispatch segments for animation
             import json
-            events_path = Path("outputs/dispatch_events.json")
+            events_path = args.events
             if events_path.exists():
                 dispatch_data = json.loads(events_path.read_text(encoding="utf-8"))
                 segments = dispatch_data.get("segments", [])
@@ -138,7 +142,7 @@ def main() -> None:
         out_html = inject_into_html(html, panel, js)
         if args.dispatch:
             from src.bed_labels import inject_bed_labels
-            out_html = inject_bed_labels(out_html, find_map_name(html))
+            out_html = inject_bed_labels(out_html, find_map_name(html), args.events)
         args.out.write_text(out_html, encoding="utf-8")
         print(f"Saved {args.out.resolve()}  -> open it in your browser and press Play")
         if not args.no_serve:
@@ -151,7 +155,9 @@ def main() -> None:
     fmap = build_ed_map(sample_calls=sample)
 
     if args.dispatch:
+        import src.route_map as _rm
         from src.route_map import add_dispatch_routes
+        _rm.EVENTS = args.events
         add_dispatch_routes(fmap)
 
     # 2) a dot for every call in the window, one toggleable layer per triage level
