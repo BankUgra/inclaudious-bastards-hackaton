@@ -138,7 +138,7 @@ class EligibleETA:
 # --------------------------------------------------------------------------- simulation
 class Simulation:
     def __init__(self, d: Dispatcher, eta: EligibleETA, scene_min: float, handover_min: float,
-                 snap_min: float, tick_min: float = 1.0):
+                 snap_min: float, tick_min: float = 1.0, use_route_coords: bool = True):
         self.d, self.eta = d, eta
         self.scene, self.handover = scene_min, handover_min
         self.snap_min, self.tick_min = snap_min, tick_min
@@ -152,6 +152,36 @@ class Simulation:
         self._last_snap = -1e9
         self.bed_events: list[list] = []
         self._occ: dict[str, tuple] = {}
+        self.use_route_coords = use_route_coords
+        # Initialize routing infrastructure if needed
+        if use_route_coords:
+            import networkx as nx
+            import osmnx as ox
+            from src.graph import load_graph
+            self._nx = nx
+            self._ox = ox
+            self.G = load_graph()
+            self._route_cache = {}
+
+    def _get_route_coords(self, a: Point, b: Point) -> list[list[float]]:
+        """Get route coordinates along actual roads between two points."""
+        if not self.use_route_coords:
+            return [[round(a[0], 6), round(a[1], 6)], [round(b[0], 6), round(b[1], 6)]]
+        
+        cache_key = (a, b)
+        if cache_key in self._route_cache:
+            return self._route_cache[cache_key]
+        
+        try:
+            node_a = int(self._ox.nearest_nodes(self.G, X=[a[1]], Y=[a[0]])[0])
+            node_b = int(self._ox.nearest_nodes(self.G, X=[b[1]], Y=[b[0]])[0])
+            path = self._nx.shortest_path(self.G, node_a, node_b, weight="travel_time")
+            coords = [[round(float(self.G.nodes[n]["y"]), 6), round(float(self.G.nodes[n]["x"]), 6)] for n in path]
+            self._route_cache[cache_key] = coords
+            return coords
+        except Exception:
+            # Fallback to straight line if routing fails
+            return [[round(a[0], 6), round(a[1], 6)], [round(b[0], 6), round(b[1], 6)]]
 
     # ---- event queue
     def push(self, t: float, kind: str, car: str | None = None, **kw) -> None:
@@ -184,7 +214,9 @@ class Simulation:
 
     def _start(self, car: str, kind: str, t0: float, a: Point, b: Point, dt: float, **info) -> float:
         self.ver[car] += 1
-        self.seg[car] = {"car": car, "kind": kind, "t0": t0, "t1": t0 + dt, "from": a, "to": b, **info}
+        route_coords = self._get_route_coords(a, b)
+        self.seg[car] = {"car": car, "kind": kind, "t0": t0, "t1": t0 + dt, "from": a, "to": b, 
+                         "route": route_coords, **info}
         return t0 + dt
 
     # ---- commands from the dispatcher
