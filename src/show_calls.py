@@ -17,6 +17,10 @@ because computing routes for thousands of calls makes the map very slow.
 from __future__ import annotations
 
 import argparse
+import functools
+import http.server
+import threading
+import webbrowser
 from pathlib import Path
 
 import folium
@@ -26,6 +30,36 @@ from src.live_calls import build_live_snippets, calls_to_payload, find_map_name,
 from src.map_viz import build_ed_map
 
 TRIAGE_COLORS = {"red": "#ef4444", "yellow": "#f59e0b", "green": "#22c55e"}
+
+
+def serve(html_path: Path, port: int = 8000) -> None:
+    """Open the map through http://localhost instead of file://.
+
+    OpenStreetMap tile servers refuse requests that come from a local file (no Referer -> 403/blank tiles),
+    so the street map only shows reliably when the page is served over http. Ctrl+C stops the server.
+    """
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a, **k):                  # keep the console quiet
+            pass
+
+    handler = functools.partial(Quiet, directory=str(html_path.parent.resolve()))
+    http.server.ThreadingHTTPServer.allow_reuse_address = True
+    for p in range(port, port + 20):
+        try:
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", p), handler)
+            break
+        except OSError:
+            continue
+    else:
+        print("no free port; open the HTML file manually")
+        return
+    url = f"http://localhost:{p}/{html_path.name}"
+    print(f"Serving {url}   (Ctrl+C to stop)")
+    threading.Timer(0.6, webbrowser.open, args=(url,)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("stopped")
 
 
 def main() -> None:
@@ -47,6 +81,8 @@ def main() -> None:
                     help="old behaviour: draw all calls at once instead of the live stream")
     ap.add_argument("--dispatch", action="store_true",
                     help="draw ambulance routes from outputs/dispatch_events.json")
+    ap.add_argument("--no-serve", action="store_true",
+                    help="only write the HTML; do not start the local web server / open the browser")
     args = ap.parse_args()
     if args.max_calls is None:
         args.max_calls = 200 if args.static else 10**9
@@ -82,7 +118,9 @@ def main() -> None:
                 snapshots = []
                 hospitals_data = []
         else:
-            if args.rebuild_base or not args.base.exists():
+            import src.map_viz as _mv
+            stale = args.base.exists() and args.base.stat().st_mtime < Path(_mv.__file__).stat().st_mtime
+            if args.rebuild_base or stale or not args.base.exists():     # map_viz.py changed -> rebuild
                 args.base.parent.mkdir(parents=True, exist_ok=True)
                 build_ed_map().save(str(args.base))
                 print(f"Built base map {args.base.resolve()}")
@@ -103,6 +141,8 @@ def main() -> None:
             out_html = inject_bed_labels(out_html, find_map_name(html))
         args.out.write_text(out_html, encoding="utf-8")
         print(f"Saved {args.out.resolve()}  -> open it in your browser and press Play")
+        if not args.no_serve:
+            serve(args.out)
         return
 
     # STATIC mode: base map + routes for the first N calls
@@ -140,6 +180,8 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     fmap.save(str(args.out))
     print(f"Saved {args.out.resolve()}  -> open it in your browser")
+    if not args.no_serve:
+        serve(args.out)
 
 
 if __name__ == "__main__":

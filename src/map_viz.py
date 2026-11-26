@@ -67,28 +67,14 @@ def build_ed_map(
     # Default tiles=None avoids 403 tile blocks; optional tile layers can be toggled in LayerControl
     m = folium.Map(location=[avg_lat, avg_lon], zoom_start=12, tiles=None, prefer_canvas=True)
 
-    folium.TileLayer(
-        tiles="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-        attr="&copy; OpenStreetMap contributors &copy; CARTO",
-        name="CartoDB Dark Matter (Optional)",
-        opacity=0.85,
-        show=False,
-    ).add_to(m)
 
-    folium.TileLayer(
-        tiles="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-        attr="&copy; OpenStreetMap contributors &copy; CARTO",
-        name="CartoDB Positron Light (Optional)",
-        opacity=0.75,
-        show=False,
-    ).add_to(m)
 
     folium.TileLayer(
         tiles="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
         attr="&copy; OpenStreetMap contributors",
         name="OpenStreetMap Standard (Optional)",
         opacity=0.55,
-        show=False,
+        show=True,
     ).add_to(m)
 
     if include_base_roads:
