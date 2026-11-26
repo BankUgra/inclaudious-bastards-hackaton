@@ -24,6 +24,7 @@ import re
 import pandas as pd
 
 TRIAGE_COLORS = {"red": "#ef4444", "yellow": "#f59e0b", "green": "#22c55e"}
+TRIAGE_COLORS = {"red": "#ef4444", "yellow": "#f59e0b", "green": "#22c55e"}
 
 
 def calls_to_payload(df: pd.DataFrame, start_sec: int) -> list[list]:
