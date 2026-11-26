@@ -1,0 +1,11 @@
+data/cache/*
+!data/cache/.gitkeep
+results/*
+!results/.gitkeep
+__pycache__/
+.venv/
+*.graphml
+.pytest_cache/
+.idea/
+.idea
+outputs/*
