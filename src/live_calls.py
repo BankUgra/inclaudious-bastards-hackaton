@@ -140,6 +140,7 @@ _PANEL = """
     <select id="live-keep">
       <option value="0">all calls</option><option value="1800">last 30 min</option>
       <option value="7200">last 2 h</option>
+      <option value="-1">until patient arrives at hospital</option>
     </select>
   </div>
   <div class="row">Calls: <b id="live-total">0</b>
@@ -180,6 +181,15 @@ function init(){
   segments.forEach(function(s){
     if((s.kind === 'to_patient' || s.kind === 'to_hospital') && s.patient != null){
       everRoutedIds[String(s.patient)] = true;
+    }
+  });
+
+  // sim-second at which each patient reaches the hospital (end of the last to_hospital segment)
+  var arrivalSec = {};
+  segments.forEach(function(s){
+    if(s.kind === 'to_hospital' && s.patient != null){
+      var k = String(s.patient), t = s.t1 * 60;
+      if(arrivalSec[k] === undefined || t > arrivalSec[k]) arrivalSec[k] = t;
     }
   });
 
@@ -319,7 +329,7 @@ function init(){
     var ring = L.marker([c[1], c[2]], {interactive:false, keyboard:false,
         icon:L.divIcon({className:'live-pulse', html:'<i style="--c:'+col+'"></i>', iconSize:[0,0]})}).addTo(layer);
     setTimeout(function(){ layer.removeLayer(ring); }, 1900);
-    shown.push({t:t, marker:mk});
+    shown.push({t:t, marker:mk, id:c[4] != null ? String(c[4]) : null});
     counts.total++; counts[c[3]]++;
     $('live-total').textContent = counts.total;
     $('live-r').textContent = counts.red; $('live-y').textContent = counts.yellow; $('live-g').textContent = counts.green;
@@ -388,6 +398,15 @@ function init(){
   function prune(){
     var keep = parseInt($('live-keep').value, 10);
     if(!keep) return;
+    if(keep < 0){                      // "until patient arrives at hospital" (needs the replay + dispatch data)
+      if($('live-mode').value !== 'replay') return;
+      shown = shown.filter(function(e){
+        var a = e.id !== null ? arrivalSec[e.id] : undefined;
+        if(a !== undefined && simT >= a){ layer.removeLayer(e.marker); return false; }
+        return true;
+      });
+      return;
+    }
     while(shown.length && shown[0].t < simT - keep){ layer.removeLayer(shown.shift().marker); }
   }
 

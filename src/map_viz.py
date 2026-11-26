@@ -182,34 +182,8 @@ def build_ed_map(
         calls_layer.add_to(m)
 
     total_calls = len(sample_calls) if sample_calls else 0
-    hud_html = (
-        "<div style='position: fixed; bottom: 20px; left: 20px; z-index: 9999; "
-        "background: rgba(15, 23, 42, 0.92); color: #f8fafc; padding: 12px 14px; "
-        "border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.25); "
-        "font-family: sans-serif; font-size: 12px; line-height: 1.45; max-width: 340px;'>"
-        "<div style='font-weight: 700; font-size: 13px; margin-bottom: 4px;'>"
-        "Chișinău UPU Routing Prototype"
-        "</div>"
-        f"<div>Hospitals: <b>{len(hospitals_df)}</b> | Calls: <b>{total_calls}</b> "
-        f"(Routed: <b>{routed_count}</b>, Unrouted: <b>{unrouted_count}</b>)</div>"
-        f"<div>Params: occ=<b>{int(occupancy * 100)}%</b>, bays_mult=<b>{bays_mult}x</b></div>"
-        "<hr style='border: none; border-top: 1px solid rgba(148,163,184,0.2); margin: 6px 0;'>"
-        "<div>"
-        "<span style='color:#c084fc;'>●</span> Pediatric UPU &nbsp;"
-        "<span style='color:#f87171;'>●</span> Adult Red-capable &nbsp;"
-        "<span style='color:#38bdf8;'>●</span> Adult Other"
-        "</div>"
-        "<div>"
-        "<span style='color:#ef4444;'>—</span> Red &nbsp;"
-        "<span style='color:#f59e0b;'>—</span> Yellow &nbsp;"
-        "<span style='color:#22c55e;'>—</span> Green"
-        "</div>"
-        "<div style='color:#94a3b8; font-size: 11px; margin-top: 4px;'>"
-        "Offline graph + modeled capacity (not live telemetry)."
-        "</div>"
-        "</div>"
-    )
-    m.get_root().html.add_child(folium.Element(hud_html))
+
+
 
     folium.LayerControl(collapsed=False).add_to(m)
     return m
